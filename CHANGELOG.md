@@ -15,6 +15,10 @@ parameters, responses, configuration settings, requirements) adds a line under
 
 ### Added
 
+- Startup check of the required PHP extensions: a PHP without `curl`, `gd`
+  (with PNG and JPEG support) or `imagick` now answers every request with a
+  500 and logs what is missing, instead of failing with a fatal error while
+  drawing a map.
 - Rejected credentials are logged (`Static Maps API: …` in the PHP error log):
   a signed URL that fails, with the client id and whether the client is
   unknown or the signature doesn't match its secret (the 403 still doesn't

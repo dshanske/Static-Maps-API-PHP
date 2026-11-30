@@ -17,12 +17,22 @@ use StaticMaps\Deprecation;
 use StaticMaps\HomePage;
 use StaticMaps\Renderer;
 use StaticMaps\Request;
+use StaticMaps\Requirements;
 use StaticMaps\Response;
 
 require_once __DIR__ . '/../include/autoload.php';
 
 // Requests that came in through the deprecated img.php say so on every response.
 $entryHeaders = basename((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === 'img.php' ? Deprecation::headers() : [];
+
+// A PHP without curl, gd or imagick (e.g. after a PHP upgrade) would otherwise
+// fail with a fatal error halfway through a map.
+$missing = Requirements::missing();
+if ($missing !== []) {
+    error_log('Static Maps API: this PHP (' . PHP_VERSION . ', ' . PHP_SAPI . ') is missing ' . implode(', ', $missing));
+    Response::error(500, 'Server configuration error')->withHeaders($entryHeaders)->send();
+    exit;
+}
 
 try {
     $config = Config::load();
