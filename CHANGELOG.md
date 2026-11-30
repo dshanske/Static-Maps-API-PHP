@@ -13,6 +13,13 @@ parameters, responses, configuration settings, requirements) adds a line under
 
 ## [Unreleased]
 
+### Added
+
+- Startup check of the required PHP extensions: a PHP without `curl`, `gd`
+  (with PNG and JPEG support) or `imagick` now answers every request with a
+  500 and logs what is missing, instead of failing with a fatal error while
+  drawing a map.
+
 ## [1.0.0] - 2026-10-21
 
 The first tagged release: the first phase of the rewrite (the
