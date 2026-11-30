@@ -117,7 +117,7 @@ abstract class RenderTestCase extends TestCase
         $unexpected = array_values(array_filter(
             self::$app->errors(),
             static function (string $line): bool {
-                foreach (static::knownErrors() as $pattern) {
+                foreach ([...self::intendedLogLines(), ...static::knownErrors()] as $pattern) {
                     if (preg_match($pattern, $line)) {
                         return false;
                     }
@@ -128,6 +128,19 @@ abstract class RenderTestCase extends TestCase
         $this->assertSame([], $unexpected, 'PHP logged unexpected errors while rendering');
 
         return $response;
+    }
+
+    /**
+     * Lines the service logs on purpose (not errors), as regular expressions:
+     * rejected or unknown credentials (Access::log()).
+     *
+     * @return list<string> Patterns.
+     */
+    private static function intendedLogLines(): array
+    {
+        return [
+            '/Static Maps API: (a key that matches no enabled client|rejected a signed URL|client \'[a-z0-9-]+\' sent its key unsigned)/',
+        ];
     }
 
     /**

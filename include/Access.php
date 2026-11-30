@@ -29,11 +29,14 @@ final class Access
      * @param Clients $clients     The install's clients.
      * @param bool    $restricted  Whether every map needs a client key.
      * @param string  $credentials Which credentials are accepted: one of CREDENTIALS.
+     * @param \Closure(string): mixed|null $logger Where rejected credentials are logged
+     *                                             (a message without prefix); null for error_log().
      */
     public function __construct(
         private Clients $clients,
         public readonly bool $restricted,
-        public readonly string $credentials = 'either'
+        public readonly string $credentials = 'either',
+        private ?\Closure $logger = null
     ) {
     }
 
@@ -98,7 +101,14 @@ final class Access
         }
         $client = $this->clients->find($key);
         if ($client !== null && ($this->credentials === 'signed' || $this->clients->mustSign($client->id))) {
+            $this->log("client '{$client->id}' sent its key unsigned, but must sign; answered 403");
+
             return [null, $headers, 'This key must be used in a signed URL'];
+        }
+        if ($client === null && is_string($key) && $key !== '') {
+            // Not an error for the client (the map is drawn as for anyone), but
+            // a mistyped or revoked key otherwise goes unnoticed.
+            $this->log('a key that matches no enabled client was sent; the map is drawn without a client');
         }
 
         return [$client, $headers, null];
@@ -113,35 +123,86 @@ final class Access
      */
     private function signed(Request $request): array
     {
+        [$client, $error, $detail] = $this->checkSigned($request);
+        if ($error !== null) {
+            $id = self::logId($request->get('key'));
+            $this->log("rejected a signed URL for client $id: " . ($detail ?? $error) . '; answered 403');
+        }
+
+        return [$client, $error];
+    }
+
+    /**
+     * Check a signed URL, saying for the log what exactly is wrong.
+     *
+     * @param Request $request The request.
+     *
+     * @return array{Client|null, string|null, string|null} The signed client (or null), the error
+     *         sent to the client (or null), and a more precise reason for the log only (or null to
+     *         log the error itself). The response never says whether the client exists.
+     */
+    private function checkSigned(Request $request): array
+    {
         if ($this->credentials === 'key') {
-            return [null, 'Signed URLs are not accepted on this server; use the key'];
+            return [null, 'Signed URLs are not accepted on this server; use the key', null];
         }
         if ($request->method !== 'GET' && $request->method !== 'HEAD') {
-            return [null, 'Signed URLs must be GET requests'];
+            return [null, 'Signed URLs must be GET requests', null];
         }
         // The signature signs everything before it, so it must come last.
         if (!preg_match('/^(.+)[?&]signature=([A-Za-z0-9_-]+)$/', $request->uri, $m)) {
-            return [null, 'The signature must be the last parameter of a signed URL'];
+            return [null, 'The signature must be the last parameter of a signed URL', null];
         }
 
         $id = $request->get('key');
         $secret = $this->clients->secret($id);
         $valid = hash_equals(Clients::sign($m[1], $secret ?? random_bytes(32)), $m[2]);
-        if ($secret === null || !$valid) {
-            // The same answer for an unknown client and a wrong signature.
-            return [null, 'The signature is not valid'];
+        if ($secret === null) {
+            // The same answer for an unknown client and a wrong signature; only the log tells them apart.
+            return [null, 'The signature is not valid', 'no such client, or it is disabled or has no secret'];
+        }
+        if (!$valid) {
+            return [null, 'The signature is not valid', 'the signature does not match the client\'s secret'];
         }
 
         $expires = $request->get('expires');
         if ($expires !== false) {
             if (!is_string($expires) || !ctype_digit($expires)) {
-                return [null, 'expires must be a Unix time'];
+                return [null, 'expires must be a Unix time', null];
             }
             if ((int) $expires < time()) {
-                return [null, 'This signed URL has expired'];
+                return [null, 'This signed URL has expired', null];
             }
         }
 
-        return [$this->clients->signedClient((string) $id), null];
+        return [$this->clients->signedClient((string) $id), null, null];
+    }
+
+    /**
+     * Log a rejected credential.
+     *
+     * @param string $message What happened (no secrets, keys or signatures).
+     *
+     * @return void
+     */
+    private function log(string $message): void
+    {
+        ($this->logger ?? 'error_log')('Static Maps API: ' . $message);
+    }
+
+    /**
+     * A client id from the request, safe to put in a log line.
+     *
+     * @param mixed $id The `key` parameter of a signed URL.
+     *
+     * @return string The id in quotes, or `(none)` / `(invalid id)`.
+     */
+    private static function logId(mixed $id): string
+    {
+        if (!is_string($id) || $id === '') {
+            return '(none)';
+        }
+
+        return preg_match('/^[a-z0-9-]{1,64}$/', $id) ? "'$id'" : '(invalid id)';
     }
 }
