@@ -111,7 +111,7 @@ final class AccessTest extends TestCase
     #[DataProvider('cases')]
     public function testClient(string $credentials, string $uri, ?string $client, ?string $error): void
     {
-        [$found, , $problem] = (new Access(self::clients(), false, $credentials))->client(self::request($uri));
+        [$found, , $problem] = (new Access(self::clients(), false, $credentials, static fn (string $m): bool => true))->client(self::request($uri));
 
         $this->assertSame($client, $found?->id);
         if ($error === null) {
@@ -128,7 +128,7 @@ final class AccessTest extends TestCase
      */
     public function testSignedFlag(): void
     {
-        $access = new Access(self::clients(), false, 'either');
+        $access = new Access(self::clients(), false, 'either', static fn (string $m): bool => true);
 
         $signed = self::request(self::signed('/?key=both', 'both-secret-123456'));
         $this->assertTrue($access->client($signed)[0]?->signed);
@@ -143,7 +143,7 @@ final class AccessTest extends TestCase
     public function testSignedUrlsMustBeGet(): void
     {
         $uri = self::signed('/?key=both', 'both-secret-123456');
-        $access = new Access(self::clients(), false, 'either');
+        $access = new Access(self::clients(), false, 'either', static fn (string $m): bool => true);
 
         $this->assertStringContainsString('GET', (string) $access->client(self::request($uri, 'POST'))[2]);
         $this->assertNull($access->client(self::request($uri, 'HEAD'))[2]);
@@ -160,5 +160,54 @@ final class AccessTest extends TestCase
 
         $this->assertSame($expected, Clients::sign('/?key=a', 's'));
         $this->assertMatchesRegularExpression('/^[A-Za-z0-9_-]{43}$/', Clients::generateSecret());
+    }
+
+    /**
+     * Rejected credentials are logged, telling apart what the 403 deliberately doesn't.
+     *
+     * @return array<string, array{string, string|null}> URL and expected log fragment (null: nothing logged).
+     */
+    public static function logCases(): array
+    {
+        $s = static fn (string $uri, string $secret = 'both-secret-123456'): string => self::signed($uri, $secret);
+
+        return [
+            'good signature' => [$s('/?zoom=3&key=both'), null],
+            'good key'       => ['/?key=plain-key', null],
+            'no key'         => ['/?zoom=3', null],
+            'wrong secret'   => [$s('/?key=both', 'not-the-secret'), "client 'both': the signature does not match"],
+            'unknown client' => [$s('/?key=ghost'), "client 'ghost': no such client"],
+            'odd client id'  => [$s("/?key=a%0Ab"), 'client (invalid id): no such client'],
+            'expired'        => [$s('/?expires=1000&key=both'), "client 'both': This signed URL has expired"],
+            'must sign'      => ['/?key=strict-key', "client 'strict' sent its key unsigned"],
+            'unknown key'    => ['/?key=nope', 'a key that matches no enabled client'],
+        ];
+    }
+
+    /**
+     * What is logged for a request.
+     *
+     * @param string      $uri      Request URL.
+     * @param string|null $expected Expected part of the single log line, or null for none.
+     *
+     * @return void
+     */
+    #[DataProvider('logCases')]
+    public function testLog(string $uri, ?string $expected): void
+    {
+        $lines = [];
+        $logger = static function (string $message) use (&$lines): void {
+            $lines[] = $message;
+        };
+        (new Access(self::clients(), false, 'either', $logger))->client(self::request($uri));
+
+        if ($expected === null) {
+            $this->assertSame([], $lines);
+        } else {
+            $this->assertCount(1, $lines);
+            $this->assertStringStartsWith('Static Maps API: ', $lines[0]);
+            $this->assertStringContainsString($expected, $lines[0]);
+            $this->assertStringNotContainsString('secret-', $lines[0]);
+        }
     }
 }

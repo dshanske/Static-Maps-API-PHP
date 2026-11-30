@@ -19,6 +19,12 @@ parameters, responses, configuration settings, requirements) adds a line under
   (with PNG and JPEG support) or `imagick` now answers every request with a
   500 and logs what is missing, instead of failing with a fatal error while
   drawing a map.
+- Rejected credentials are logged (`Static Maps API: …` in the PHP error log):
+  a signed URL that fails, with the client id and whether the client is
+  unknown or the signature doesn't match its secret (the 403 still doesn't
+  say which); a key used unsigned that must sign; and a key that matches no
+  enabled client (the map is still drawn, as for anyone). Keys, secrets and
+  signatures are never logged.
 
 ## [1.0.0] - 2026-10-21
 
